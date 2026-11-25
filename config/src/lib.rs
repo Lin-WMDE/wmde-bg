@@ -203,8 +203,10 @@ impl Context {
     }
 }
 
+// WMDE: wallpapers change without a fade by default (upstream fades for 500 ms);
+// a `transition_duration` stored in the config still turns the fade on.
 const fn default_transition_duration() -> u64 {
-    500
+    0
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Setters)]

@@ -325,30 +325,31 @@ impl Wallpaper {
                         let span = tracing::debug_span!("Wallpaper::timer");
                         let _handle = span.enter();
 
-                        let Some(item) = state
+                        let Some(index) = state
                             .wallpapers
-                            .iter_mut()
-                            .find(|w| w.entry.output == cosmic_bg_clone)
+                            .iter()
+                            .position(|w| w.entry.output == cosmic_bg_clone)
                         else {
                             return TimeoutAction::Drop; // Drop if no item found for this timer
                         };
 
-                        if let Some(next) = item.image_queue.pop_front() {
-                            item.current_source = Some(Source::Path(next.clone()));
-                            if let Err(err) = item.save_state() {
+                        if let Some(next) = state.wallpapers[index].image_queue.pop_front() {
+                            let wallpaper = &mut state.wallpapers[index];
+                            wallpaper.current_source = Some(Source::Path(next.clone()));
+                            if let Err(err) = wallpaper.save_state() {
                                 error!("{err}");
                             }
 
-                            item.image_queue.push_back(next);
-                            item.clear_image();
-                            item.draw();
+                            wallpaper.image_queue.push_back(next);
+                            wallpaper.clear_image();
+                            state.fade_wallpaper(index);
 
                             return TimeoutAction::ToDuration(Duration::from_secs(rotation_freq));
                         }
 
                         // The timer source is dropped; clear the stale token so
                         // `ensure_active` can register a new timer later.
-                        item.timer_token = None;
+                        state.wallpapers[index].timer_token = None;
                         TimeoutAction::Drop
                     },
                 )
@@ -358,9 +359,6 @@ impl Wallpaper {
 
     fn clear_image(&mut self) {
         self.current_image = None;
-        for l in &mut self.layers {
-            l.needs_redraw = true;
-        }
     }
 
     /// Displays a queued image and restarts the rotation timer after files
@@ -376,6 +374,12 @@ impl Wallpaper {
 
             self.image_queue.push_back(next);
             self.clear_image();
+            // WMDE: since COSMIC 1.12 clear_image() no longer marks the layers dirty
+            // (the rotation timer redraws through CosmicBg::fade_wallpaper), and
+            // draw() paints only dirty layers.
+            for layer in &mut self.layers {
+                layer.needs_redraw = true;
+            }
             self.draw();
         }
 

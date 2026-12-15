@@ -1,0 +1,10 @@
+wmde-graphite-silk.jpg - WMDE wallpaper, graphite silk
+
+Generated for WMDE with a Google Gemini image model on 2026-12-15 from a text prompt (grey
+and silver silk folds with one thin line of blue light), then upscaled to 3840x2160 with
+Real-ESRGAN (model realesrgan-x4plus, realesrgan-ncnn-vulkan 20220424) in overlapping tiles,
+resized in linear light, with a fine grain added against banding in dark gradients.
+
+Dedicated to the public domain under Creative Commons CC0 1.0 Universal:
+https://creativecommons.org/publicdomain/zero/1.0/
+CC0 requires no attribution; this note is kept only to record provenance.

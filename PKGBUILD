@@ -48,6 +48,9 @@ package() {
   # wmde-themes package: which image the desktop starts on is part of the theme.
   just rootdir="$pkgdir" prefix=/usr install
   install -Dm644 LICENSE.md "$pkgdir/usr/share/licenses/$pkgname/LICENSE.md"
-  # WMDE default wallpaper referenced by the default schema + Entry::fallback() (CC0).
-  install -Dm644 data/backgrounds/wmde-default.jpg "$pkgdir/usr/share/backgrounds/wmde/wmde-default.jpg"
+  # WMDE wallpapers (CC0, provenance next to each file in data/backgrounds). wmde-default.jpg
+  # is the one the default schema and Entry::fallback() point at.
+  for f in data/backgrounds/*.jpg; do
+    install -Dm644 "$f" "$pkgdir/usr/share/backgrounds/wmde/${f##*/}"
+  done
 }

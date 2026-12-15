@@ -1,12 +1,10 @@
-wmde-default.jpg - WMDE default wallpaper
+wmde-default.jpg - WMDE default wallpaper, dark silk
 
-"Peaceful mountain lake" by Hector J. Rivas (Unsplash: @hjrc33,
-https://unsplash.com/photos/8UduFQnQ718).
+Generated for WMDE with a Google Gemini image model on 2026-12-15 from a text prompt (dark
+charcoal silk folds with one thin line of blue light), then upscaled to 3840x2160 with Real-
+ESRGAN (model realesrgan-x4plus, realesrgan-ncnn-vulkan 20220424) in overlapping tiles,
+resized in linear light, with a fine grain added against banding in dark gradients.
 
 Dedicated to the public domain under Creative Commons CC0 1.0 Universal:
 https://creativecommons.org/publicdomain/zero/1.0/
-
-Source file: https://commons.wikimedia.org/wiki/File:Peaceful_mountain_lake_(Unsplash).jpg
-
-Modifications for WMDE: resized to 2560px wide and EXIF metadata stripped.
 CC0 requires no attribution; this note is kept only to record provenance.

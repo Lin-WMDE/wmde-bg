@@ -143,19 +143,30 @@ impl Context {
         self.0.get::<Entry>(output)
     }
 
+    /// Whether one wallpaper covers every output. Only reads: a missing key, or one that
+    /// fails to parse, reads as true and is left as it is.
     #[must_use]
     pub fn same_on_all(&self) -> bool {
-        if let Ok(value) = self.0.get::<bool>(SAME_ON_ALL) {
-            return value;
+        match self.0.get::<bool>(SAME_ON_ALL) {
+            Ok(value) => value,
+            Err(why) => {
+                if why.is_err() {
+                    tracing::error!(?why, "error reading same-on-all, using true");
+                }
+
+                true
+            }
         }
-
-        let _res = self.0.set(SAME_ON_ALL, true);
-
-        true
     }
 
+    /// Store whether one wallpaper covers every output. Writes unless the stored value
+    /// already reads back as `value`, so a missing or unreadable key is written.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the config cannot be written.
     pub fn set_same_on_all(&self, value: bool) -> Result<(), cosmic_config::Error> {
-        if self.same_on_all() != value {
+        if self.0.get::<bool>(SAME_ON_ALL).ok() != Some(value) {
             return self.0.set(SAME_ON_ALL, value);
         }
 
@@ -456,5 +467,39 @@ impl Config {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Entry, Source};
+    use std::path::Path;
+
+    /// The fallback wallpaper is a file the package installs: `package()` in the PKGBUILD
+    /// copies `data/backgrounds/*.jpg` into `/usr/share/backgrounds/wmde/`.
+    #[test]
+    fn fallback_wallpaper_is_shipped() {
+        const INSTALL_DIR: &str = "/usr/share/backgrounds/wmde/";
+
+        let Source::Path(path) = Entry::fallback().source else {
+            panic!("the fallback wallpaper is not a path");
+        };
+        let name = path
+            .strip_prefix(INSTALL_DIR)
+            .expect("the fallback wallpaper lies outside the installed wallpaper directory");
+
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        assert!(
+            repo.join("data/backgrounds").join(name).is_file(),
+            "data/backgrounds/{} is missing",
+            name.display()
+        );
+
+        let pkgbuild = std::fs::read_to_string(repo.join("PKGBUILD")).unwrap();
+        assert!(
+            pkgbuild.contains("data/backgrounds/*.jpg")
+                && pkgbuild.contains(&format!("$pkgdir{INSTALL_DIR}")),
+            "the PKGBUILD no longer installs data/backgrounds into {INSTALL_DIR}"
+        );
     }
 }

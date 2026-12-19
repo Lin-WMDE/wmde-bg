@@ -79,6 +79,8 @@ use wallpaper::Wallpaper;
 pub struct CosmicBgLayer {
     kind: LayerKind,
     viewport: wp_viewport::WpViewport,
+    /// The surface's `wp_fractional_scale_v1`, when the compositor offers one.
+    fractional_scale_object: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
     wl_output: WlOutput,
     output_info: OutputInfo,
     pool: Option<SlotPool>,
@@ -118,6 +120,13 @@ impl CosmicBgLayer {
 
 impl Drop for CosmicBgLayer {
     fn drop(&mut self) {
+        // Protocol objects outlive their proxies unless destroyed; a layer is dropped on
+        // every rebuild and output change, so each would leak a pair.
+        if let Some(fractional_scale) = self.fractional_scale_object.take() {
+            fractional_scale.destroy();
+        }
+        self.viewport.destroy();
+
         if let LayerKind::Subsurface {
             subsurface,
             wl_surface,
@@ -382,63 +391,91 @@ impl CosmicBg {
         );
     }
 
+    /// Brings the wallpapers in line with the config. A wallpaper whose entry is unchanged
+    /// stays as it is, with its layers, image, watcher and timer; only new or changed
+    /// entries load their images again, and only outputs that change wallpaper redraw.
     fn apply_backgrounds(&mut self) {
         let mut outgoing = std::mem::take(&mut self.wallpapers);
-        let mut layers = Vec::new();
-        for wallpaper in &mut outgoing {
-            layers.append(&mut wallpaper.layers);
+
+        let mut entries = self.config.backgrounds.clone();
+        entries.sort_by(|a, b| a.output.cmp(&b.output));
+        // The wallpaper of outputs without an entry of their own comes last, as at startup:
+        // `new_output` takes the first wallpaper that matches.
+        entries.push(self.config.default_background.clone());
+
+        let mut wallpapers = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let wallpaper = match outgoing.iter().position(|w| w.entry == entry) {
+                Some(index) => outgoing.remove(index),
+                None => Wallpaper::new(
+                    entry,
+                    self.qh.clone(),
+                    self.loop_handle.clone(),
+                    self.source_tx.clone(),
+                ),
+            };
+            wallpapers.push(wallpaper);
         }
-        layers.retain(CosmicBgLayer::is_layer);
 
-        let mut all_wallpaper = Wallpaper::new(
-            self.config.default_background.clone(),
-            self.qh.clone(),
-            self.loop_handle.clone(),
-            self.source_tx.clone(),
-        );
-
-        let mut backgrounds = self.config.backgrounds.clone();
-        backgrounds.sort_by(|a, b| a.output.cmp(&b.output));
-        let active_outputs = self.active_outputs.clone();
-
-        'outer: for output in &active_outputs {
+        // Which wallpaper each active output shows now.
+        let all_index = wallpapers.len() - 1;
+        let mut targets = Vec::with_capacity(self.active_outputs.len());
+        for output in &self.active_outputs {
             let Some(output_info) = self.output_state.info(output) else {
                 continue;
             };
-
-            let o_name = output_info.name.clone().unwrap_or_default();
-            for background in &backgrounds {
-                if background.output == o_name {
-                    let mut new_wallpaper = Wallpaper::new(
-                        background.clone(),
-                        self.qh.clone(),
-                        self.loop_handle.clone(),
-                        self.source_tx.clone(),
-                    );
-
-                    let layer = take_layer(&mut layers, output)
-                        .unwrap_or_else(|| self.new_layer(output.clone(), output_info));
-                    self.start_wallpaper(&mut new_wallpaper, layer, background.transition_duration);
-                    new_wallpaper.draw();
-                    _ = new_wallpaper.save_state();
-                    self.wallpapers.push(new_wallpaper);
-
-                    continue 'outer;
-                }
-            }
-
-            let layer = take_layer(&mut layers, output)
-                .unwrap_or_else(|| self.new_layer(output.clone(), output_info));
-            self.start_wallpaper(
-                &mut all_wallpaper,
-                layer,
-                self.config.default_background.transition_duration,
-            );
+            let name = output_info.name.clone().unwrap_or_default();
+            let index = wallpapers[..all_index]
+                .iter()
+                .position(|w| w.entry.output == name)
+                .unwrap_or(all_index);
+            targets.push((output.clone(), output_info, index));
         }
 
-        all_wallpaper.draw();
-        _ = all_wallpaper.save_state();
-        self.wallpapers.push(all_wallpaper);
+        // Layers of dropped wallpapers, and of outputs that move to another wallpaper, are
+        // reused on their outputs; their fading surfaces go.
+        let mut layers = Vec::new();
+        for mut wallpaper in outgoing {
+            layers.append(&mut wallpaper.layers);
+        }
+        for (index, wallpaper) in wallpapers.iter_mut().enumerate() {
+            let (stay, leave): (Vec<_>, Vec<_>) = std::mem::take(&mut wallpaper.layers)
+                .into_iter()
+                .partition(|layer| {
+                    targets
+                        .iter()
+                        .any(|(output, _, target)| *target == index && *output == layer.wl_output)
+                });
+            wallpaper.layers = stay;
+            layers.extend(leave);
+        }
+        layers.retain(CosmicBgLayer::is_layer);
+
+        let mut changed = vec![false; wallpapers.len()];
+        for (output, output_info, index) in targets {
+            if wallpapers[index]
+                .layers
+                .iter()
+                .any(|layer| layer.is_layer() && layer.wl_output == output)
+            {
+                continue;
+            }
+
+            let layer = take_layer(&mut layers, &output)
+                .unwrap_or_else(|| self.new_layer(output.clone(), output_info));
+            let duration = wallpapers[index].entry.transition_duration;
+            self.start_wallpaper(&mut wallpapers[index], layer, duration);
+            changed[index] = true;
+        }
+
+        for (wallpaper, changed) in wallpapers.iter_mut().zip(changed) {
+            if changed {
+                wallpaper.draw();
+                _ = wallpaper.save_state();
+            }
+        }
+
+        self.wallpapers = wallpapers;
     }
 
     /// Show a wallpaper on a layer, fading in above it when the compositor can.
@@ -494,6 +531,7 @@ impl CosmicBg {
                 }),
             },
             viewport,
+            fractional_scale_object: None,
             wl_output: parent.wl_output.clone(),
             output_info: parent.output_info.clone(),
             pool: SlotPool::new(width as usize * height as usize * 4, &self.shm_state).ok(),
@@ -574,8 +612,11 @@ impl CosmicBg {
 
         let viewport = self.viewporter.get_viewport(&surface, &self.qh, ());
 
-        let fractional_scale = if let Some(mngr) = self.fractional_scale_manager.as_ref() {
-            mngr.get_fractional_scale(&surface, &self.qh, surface.downgrade());
+        let fractional_scale_object = self
+            .fractional_scale_manager
+            .as_ref()
+            .map(|mngr| mngr.get_fractional_scale(&surface, &self.qh, surface.downgrade()));
+        let fractional_scale = if fractional_scale_object.is_some() {
             None
         } else {
             (self.compositor_state.wl_compositor().version() < 6)
@@ -585,6 +626,7 @@ impl CosmicBg {
         CosmicBgLayer {
             kind: LayerKind::Layer(layer),
             viewport,
+            fractional_scale_object,
             wl_output: output,
             output_info,
             size: None,

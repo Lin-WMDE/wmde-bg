@@ -1,14 +1,23 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use colorgrad::{Color, Gradient as ColorGradient};
-use wmde_bg_config::Gradient;
-use image::Rgb32FImage;
+use image::RgbImage;
 use rayon::prelude::*;
+use wmde_bg_config::Gradient;
+
+/// A color channel from 0.0..=1.0 to a byte, rounded as `image` converts floats.
+pub fn channel(value: f32) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// An RGB color from 0.0..=1.0 channels to bytes.
+pub fn rgb8(color: [f32; 3]) -> image::Rgb<u8> {
+    image::Rgb(color.map(channel))
+}
 
 /// Generate a background image from a color.
-pub fn single(color: [f32; 3], width: u32, height: u32) -> Rgb32FImage {
-    let pixel = image::Rgb(color);
-    image::ImageBuffer::from_pixel(width, height, pixel)
+pub fn single(color: [f32; 3], width: u32, height: u32) -> RgbImage {
+    RgbImage::from_pixel(width, height, rgb8(color))
 }
 
 /// Generate a background image from a gradient.
@@ -16,7 +25,7 @@ pub fn gradient(
     gradient: &Gradient,
     width: u32,
     height: u32,
-) -> Result<Rgb32FImage, colorgrad::GradientBuilderError> {
+) -> Result<RgbImage, colorgrad::GradientBuilderError> {
     let mut colors = Vec::with_capacity(gradient.colors.len());
     for &[r, g, b] in &*gradient.colors {
         colors.push(colorgrad::Color::from_linear_rgba(r, g, b, 1.0));
@@ -64,7 +73,7 @@ pub fn gradient(
         };
 
         let Color { r, g, b, .. } = grad.at(pos);
-        *pixel = image::Rgb([r, g, b]);
+        *pixel = rgb8([r, g, b]);
     });
 
     Ok(imgbuf)

@@ -2,8 +2,8 @@
 
 //! Background scaling methods such as fit, stretch, and zoom.
 
+use image::DynamicImage;
 use image::imageops::FilterType;
-use image::{DynamicImage, Pixel};
 use wmde_bg_config::FilterMethod;
 
 pub fn fit(
@@ -13,9 +13,9 @@ pub fn fit(
     layer_height: u32,
     filter: &FilterMethod,
 ) -> image::DynamicImage {
-    // TODO: convert color to the same format as the input image.
+    // 8 bits a channel, as the canvas is: a float canvas costs four times the memory.
     let mut filled_image =
-        image::ImageBuffer::from_pixel(layer_width, layer_height, *image::Rgb::from_slice(color));
+        image::RgbImage::from_pixel(layer_width, layer_height, crate::colored::rgb8(*color));
 
     let (w, h) = (img.width(), img.height());
 
@@ -30,7 +30,7 @@ pub fn fit(
 
     image::imageops::replace(
         &mut filled_image,
-        &resized_image.to_rgb32f(),
+        &resized_image.into_rgb8(),
         ((layer_width - new_width) / 2).into(),
         ((layer_height - new_height) / 2).into(),
     );
@@ -128,5 +128,25 @@ fn resize_alg(filter: &FilterMethod) -> fast_image_resize::ResizeAlg {
         FilterMethod::Lanczos => {
             fast_image_resize::ResizeAlg::Convolution(fast_image_resize::FilterType::Lanczos3)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit;
+    use image::{DynamicImage, Rgb, RgbImage};
+    use wmde_bg_config::FilterMethod;
+
+    #[test]
+    fn fit_letterboxes_on_an_8_bit_canvas() {
+        let red = DynamicImage::ImageRgb8(RgbImage::from_pixel(4, 2, Rgb([255, 0, 0])));
+
+        let fitted = fit(&red, &[0.0, 0.0, 1.0], 4, 4, &FilterMethod::Nearest);
+
+        let rgb = fitted.as_rgb8().expect("fit builds an 8-bit RGB image");
+        assert_eq!(rgb.dimensions(), (4, 4));
+        assert_eq!(*rgb.get_pixel(0, 0), Rgb([0, 0, 255]), "fill above");
+        assert_eq!(*rgb.get_pixel(0, 1), Rgb([255, 0, 0]), "image");
+        assert_eq!(*rgb.get_pixel(3, 3), Rgb([0, 0, 255]), "fill below");
     }
 }

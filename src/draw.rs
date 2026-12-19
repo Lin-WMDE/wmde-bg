@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use crate::{CosmicBg, CosmicBgLayer};
-use image::{DynamicImage, GenericImageView};
+use image::DynamicImage;
 use sctk::reexports::client::QueueHandle;
 use sctk::reexports::client::protocol::wl_shm;
 use sctk::shm::slot::{Buffer, CreateBufferError, SlotPool};
@@ -32,7 +32,7 @@ pub fn canvas(
         if hdr_layer {
             xrgb21010_canvas(canvas, image);
         } else {
-            xrgb888_canvas(canvas, image);
+            xrgb888_canvas(canvas, stride as usize, image);
         }
     }
 
@@ -67,32 +67,89 @@ pub fn layer_surface(
 
 /// Draws the image on a 10-bit canvas.
 pub fn xrgb21010_canvas(canvas: &mut [u8], image: &DynamicImage) {
-    const BIT_MASK: u32 = (1 << 10) - 1;
-
     for (pos, pixel) in image.to_rgb16().pixels().enumerate() {
         let indice = pos * 4;
 
         let [r, g, b] = pixel.0;
 
-        let r = ((u32::from(r) * BIT_MASK) & BIT_MASK) << 20;
-        let g = ((u32::from(g) * BIT_MASK) & BIT_MASK) << 10;
-        let b = (u32::from(b) * BIT_MASK) & BIT_MASK;
+        // The top 10 of 16 bits.
+        let r = (u32::from(r) >> 6) << 20;
+        let g = (u32::from(g) >> 6) << 10;
+        let b = u32::from(b) >> 6;
 
         canvas[indice..indice + 4].copy_from_slice(&(r | g | b).to_le_bytes());
     }
 }
 
-/// Draws the image on an 8-bit canvas.
-pub fn xrgb888_canvas(canvas: &mut [u8], image: &DynamicImage) {
-    for (pos, (_, _, pixel)) in image.pixels().enumerate() {
-        let indice = pos * 4;
+/// Draws the image on an 8-bit canvas of `stride` bytes a row, a row at a time. An image
+/// that is not 8-bit RGB is converted first.
+pub fn xrgb888_canvas(canvas: &mut [u8], stride: usize, image: &DynamicImage) {
+    let converted;
+    let rgb = if let Some(rgb) = image.as_rgb8() {
+        rgb
+    } else {
+        converted = image.to_rgb8();
+        &converted
+    };
 
-        let [r, g, b, _] = pixel.0;
+    let row_len = rgb.width() as usize * 3;
+    if row_len == 0 || stride == 0 {
+        return;
+    }
 
-        let r = u32::from(r) << 16;
-        let g = u32::from(g) << 8;
-        let b = u32::from(b);
+    for (dst_row, src_row) in canvas
+        .chunks_exact_mut(stride)
+        .zip(rgb.as_raw().chunks_exact(row_len))
+    {
+        // XRGB8888 is little-endian: blue, green, red, unused.
+        let (dst_pixels, _) = dst_row.as_chunks_mut::<4>();
+        let (src_pixels, _) = src_row.as_chunks::<3>();
+        for (dst, &[r, g, b]) in dst_pixels.iter_mut().zip(src_pixels) {
+            *dst = [b, g, r, 0];
+        }
+    }
+}
 
-        canvas[indice..indice + 4].copy_from_slice(&(r | g | b).to_le_bytes());
+#[cfg(test)]
+mod tests {
+    use super::{xrgb888_canvas, xrgb21010_canvas};
+    use image::{DynamicImage, Rgb, RgbImage, Rgba, RgbaImage};
+
+    #[test]
+    fn rgb8_rows_land_as_xrgb8888() {
+        let mut image = RgbImage::new(2, 2);
+        image.put_pixel(0, 0, Rgb([1, 2, 3]));
+        image.put_pixel(1, 0, Rgb([4, 5, 6]));
+        image.put_pixel(0, 1, Rgb([7, 8, 9]));
+        image.put_pixel(1, 1, Rgb([10, 11, 12]));
+
+        let mut canvas = vec![0xAA; 16];
+        xrgb888_canvas(&mut canvas, 8, &DynamicImage::ImageRgb8(image));
+
+        assert_eq!(
+            canvas,
+            [3, 2, 1, 0, 6, 5, 4, 0, 9, 8, 7, 0, 12, 11, 10, 0],
+            "each pixel is blue, green, red, 0"
+        );
+    }
+
+    #[test]
+    fn other_formats_are_converted() {
+        let image = RgbaImage::from_pixel(1, 1, Rgba([10, 20, 30, 40]));
+
+        let mut canvas = vec![0; 4];
+        xrgb888_canvas(&mut canvas, 4, &DynamicImage::ImageRgba8(image));
+
+        assert_eq!(canvas, [30, 20, 10, 0]);
+    }
+
+    #[test]
+    fn ten_bit_white_stays_white() {
+        let image = RgbImage::from_pixel(1, 1, Rgb([255, 255, 255]));
+
+        let mut canvas = vec![0; 4];
+        xrgb21010_canvas(&mut canvas, &DynamicImage::ImageRgb8(image));
+
+        assert_eq!(u32::from_le_bytes(canvas.try_into().unwrap()), 0x3FFF_FFFF);
     }
 }

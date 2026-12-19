@@ -3,7 +3,7 @@
 WMDE session service which applies backgrounds to displays. Supports the following features:
 
 - Supports common image formats supported by [image-rs](https://github.com/image-rs/image#supported-image-formats)
-- 8 and 10-bit background surface layers
+- 8-bit background surface layers (a 10-bit drawing path exists but is not enabled)
 - Use of colors and gradients for backgrounds
 - Per-display background application
 - Separate backgrounds for dark and light mode

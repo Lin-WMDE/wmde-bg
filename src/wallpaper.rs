@@ -357,7 +357,7 @@ impl Wallpaper {
         }
     }
 
-    fn clear_image(&mut self) {
+    pub(crate) fn clear_image(&mut self) {
         self.current_image = None;
     }
 

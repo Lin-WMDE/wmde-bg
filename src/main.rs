@@ -392,8 +392,9 @@ impl CosmicBg {
     }
 
     /// Brings the wallpapers in line with the config. A wallpaper whose entry is unchanged
-    /// stays as it is, with its layers, image, watcher and timer; only new or changed
-    /// entries load their images again, and only outputs that change wallpaper redraw.
+    /// stays as it is, with its layers, watcher and timer, and with its image while an output
+    /// shows it; only new or changed entries load their images again, and only outputs that
+    /// change wallpaper redraw.
     fn apply_backgrounds(&mut self) {
         let mut outgoing = std::mem::take(&mut self.wallpapers);
 
@@ -466,6 +467,14 @@ impl CosmicBg {
             let duration = wallpapers[index].entry.transition_duration;
             self.start_wallpaper(&mut wallpapers[index], layer, duration);
             changed[index] = true;
+        }
+
+        // A wallpaper no output shows keeps its watcher and timer but not its decoded image,
+        // which is read again when an output takes the wallpaper.
+        for wallpaper in &mut wallpapers {
+            if wallpaper.layers.is_empty() {
+                wallpaper.clear_image();
+            }
         }
 
         for (wallpaper, changed) in wallpapers.iter_mut().zip(changed) {

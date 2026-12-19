@@ -362,11 +362,18 @@ impl Wallpaper {
     }
 
     /// Displays a queued image and restarts the rotation timer after files
-    /// arrive in a source that was empty, or whose timer already dropped.
+    /// arrive in a source that was empty, whose shown file was deleted, or
+    /// whose timer already dropped.
     pub fn ensure_active(&mut self) {
-        if self.current_source.is_none()
-            && let Some(next) = self.image_queue.pop_front()
-        {
+        // Without rotation nothing else replaces a deleted file, so it counts as
+        // nothing shown.
+        let shows_nothing = match &self.current_source {
+            None => true,
+            Some(Source::Path(path)) => !path.exists(),
+            Some(Source::Color(_)) => false,
+        };
+
+        if shows_nothing && let Some(next) = self.image_queue.pop_front() {
             self.current_source = Some(Source::Path(next.clone()));
             if let Err(err) = self.save_state() {
                 error!("{err}");

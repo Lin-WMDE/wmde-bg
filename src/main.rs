@@ -113,6 +113,15 @@ impl CosmicBgLayer {
         }
     }
 
+    /// Sets the scale the layer is drawn at and marks it for a redraw if that is a new one.
+    /// The compositor sends a new size before the new scale, so the last buffer has the old
+    /// scale and would stay stretched to the screen.
+    fn set_scale(&mut self, scale: u32) {
+        if self.fractional_scale.replace(scale) != Some(scale) {
+            self.needs_redraw = true;
+        }
+    }
+
     fn is_layer(&self) -> bool {
         matches!(self.kind, LayerKind::Layer(_))
     }
@@ -661,7 +670,7 @@ impl CompositorHandler for CosmicBg {
                     .iter_mut()
                     .find(|layer| layer.surface() == surface)
                 {
-                    layer.fractional_scale = Some(new_factor as u32 * 120);
+                    layer.set_scale(new_factor as u32 * 120);
                     wallpaper.draw();
                     break;
                 }
@@ -801,7 +810,7 @@ impl OutputHandler for CosmicBg {
                     .iter_mut()
                     .find(|layer| layer.wl_output == output && layer.is_layer())
                 {
-                    layer.fractional_scale = Some(output_info.scale_factor as u32 * 120);
+                    layer.set_scale(output_info.scale_factor as u32 * 120);
                     wallpaper.draw();
                     break;
                 }
@@ -963,7 +972,7 @@ impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, Weak<wl_surface::WlSu
                             .iter_mut()
                             .find(|layer| layer.surface() == &surface)
                         {
-                            layer.fractional_scale = Some(scale);
+                            layer.set_scale(scale);
                             wallpaper.draw();
                             break;
                         }

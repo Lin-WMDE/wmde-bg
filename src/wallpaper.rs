@@ -111,8 +111,8 @@ impl Wallpaper {
                 continue;
             };
 
-            let width = width * fractional_scale / 120;
-            let height = height * fractional_scale / 120;
+            let width = physical(width, fractional_scale);
+            let height = physical(height, fractional_scale);
 
             if cur_resized_img
                 .as_ref()
@@ -418,6 +418,12 @@ fn collect_image_paths(source: &Path) -> VecDeque<PathBuf> {
     image_queue
 }
 
+/// A logical length in physical pixels at `scale` 120ths, rounded to the nearest one as
+/// `wp_fractional_scale_v1` asks. A buffer a pixel short is stretched to the screen and blurs.
+fn physical(logical: u32, scale: u32) -> u32 {
+    (logical * scale + 60) / 120
+}
+
 fn decode(mut reader: ImageReader<BufReader<fs::File>>) -> ImageResult<DynamicImage> {
     let mut limits = Limits::default();
     limits.max_alloc = Some(1024 * 1024 * 1024);
@@ -499,6 +505,17 @@ mod tests {
 
         assert_eq!(image_queue.len(), 1);
         assert!(image_queue[0].ends_with("img1.png"));
+    }
+
+    #[test]
+    fn physical_size_is_rounded_to_the_nearest_pixel() {
+        let screen = |width, height, scale| (physical(width, scale), physical(height, scale));
+
+        assert_eq!(screen(1920, 1080, 120), (1920, 1080), "100%");
+        assert_eq!(screen(1536, 864, 150), (1920, 1080), "125%");
+        // 1919.75 x 1079.75 and 2560.25 x 1440.25.
+        assert_eq!(screen(1097, 617, 210), (1920, 1080), "175%, up");
+        assert_eq!(screen(1463, 823, 210), (2560, 1440), "175%, down");
     }
 
     #[test]
